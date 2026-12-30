@@ -4,7 +4,9 @@ import com.floflorean.snag.engine.AnimatedGifEncoder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import javax.imageio.ImageIO
 
 class GifEncoderTest {
 
@@ -54,5 +56,58 @@ class GifEncoderTest {
 
         // Trailer byte must be 0x3B
         assertEquals(0x3B.toByte(), bytes.last())
+    }
+
+    @Test
+    fun animatedGifEncoder_encodesAndDecodesRealVideoResolution() {
+        val w = 480
+        val h = 270
+        val frames = 6
+        val out = ByteArrayOutputStream()
+        val encoder = AnimatedGifEncoder().apply {
+            setRepeat(0)
+            setDelay(70)
+            setQuality(10)
+        }
+
+        assertTrue(encoder.start(out))
+        val buf = IntArray(w * h)
+        for (f in 0 until frames) {
+            for (y in 0 until h) {
+                val g = (y * 255) / h
+                for (x in 0 until w) {
+                    val r = ((x + f * 40) % 256)
+                    val b = ((255 - x / 2 + f * 25) and 0xFF)
+                    buf[y * w + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                }
+            }
+            assertTrue("Frame $f failed to encode", encoder.addFrame(buf, w, h))
+        }
+        assertTrue(encoder.finish())
+
+        val gifBytes = out.toByteArray()
+        assertTrue("Encoded 480x270 GIF should be substantial", gifBytes.size > 5_000)
+
+        // Decode all frames back using standard ImageIO GIF reader to prove full spec compliance
+        val readers = ImageIO.getImageReadersByFormatName("gif")
+        assertTrue("No GIF ImageIO reader available", readers.hasNext())
+        val reader = readers.next()
+        try {
+            ImageIO.createImageInputStream(ByteArrayInputStream(gifBytes)).use { iis ->
+                reader.input = iis
+                val count = reader.getNumImages(true)
+                assertEquals(frames, count)
+                for (i in 0 until count) {
+                    val img = reader.read(i)
+                    assertEquals(w, img.width)
+                    assertEquals(h, img.height)
+                    // Spot check pixel is non-zero opaque RGB
+                    val px = img.getRGB(w / 2, h / 2)
+                    assertTrue("Center pixel should be opaque", ((px ushr 24) and 0xFF) == 0xFF)
+                }
+            }
+        } finally {
+            reader.dispose()
+        }
     }
 }

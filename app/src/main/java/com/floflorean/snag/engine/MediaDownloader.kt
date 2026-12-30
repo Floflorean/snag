@@ -128,6 +128,7 @@ class MediaDownloader(
                     var fileToSave = tempFile
                     var outExtension = item.extension
                     var outMimeType = item.mimeType
+                    var savedMediaType = item.type
 
                     if (shouldConvertGif && gifTempFile != null) {
                         onProgress(
@@ -140,7 +141,7 @@ class MediaDownloader(
                                 statusLabel = "Converting to GIF"
                             )
                         )
-                        val converted = Mp4ToGifConverter.convert(tempFile, gifTempFile) { convFrac ->
+                        val convResult = Mp4ToGifConverter.convert(tempFile, gifTempFile) { convFrac ->
                             val overall = ((index + 0.45f + convFrac * 0.55f) / total.toFloat()).coerceIn(0f, 1f)
                             val now = SystemClock.elapsedRealtime()
                             if (convFrac >= 1f || abs(overall - lastOverall) >= 0.02f || (now - lastEmitMs) >= 80L) {
@@ -158,10 +159,14 @@ class MediaDownloader(
                                 )
                             }
                         }
-                        if (converted && gifTempFile.exists() && gifTempFile.length() > 0L) {
+                        if (convResult.success && gifTempFile.exists() && gifTempFile.length() > 0L) {
                             fileToSave = gifTempFile
                             outExtension = "gif"
                             outMimeType = "image/gif"
+                            savedMediaType = MediaType.GIF
+                        } else {
+                            errors += "GIF conversion skipped (${convResult.error ?: "fallback"}), saved as MP4"
+                            savedMediaType = MediaType.VIDEO
                         }
                     }
 
@@ -171,7 +176,7 @@ class MediaDownloader(
                         sourceFile = fileToSave,
                         displayName = fileName,
                         mimeType = outMimeType,
-                        mediaType = item.type,
+                        mediaType = savedMediaType,
                         saveToGallery = saveToGallery
                     )
                     if (persisted == null) {
@@ -182,7 +187,7 @@ class MediaDownloader(
                     savedItems += DownloadHistoryItem(
                         id = UUID.randomUUID().toString(),
                         platform = post.platform,
-                        mediaType = item.type,
+                        mediaType = savedMediaType,
                         fileName = persisted.fileName,
                         savedUri = persisted.uriString,
                         mimeType = outMimeType,
