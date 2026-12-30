@@ -6,7 +6,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import javax.imageio.ImageIO
+import java.io.InputStream
+import java.util.Iterator
 
 class GifEncoderTest {
 
@@ -76,8 +77,8 @@ class GifEncoderTest {
             for (y in 0 until h) {
                 val g = (y * 255) / h
                 for (x in 0 until w) {
-                    val r = ((x + f * 40) % 256)
-                    val b = ((255 - x / 2 + f * 25) and 0xFF)
+                    val r = (x + f * 40) % 256
+                    val b = (255 - x / 2 + f * 25) and 0xFF
                     buf[y * w + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
                 }
             }
@@ -88,26 +89,41 @@ class GifEncoderTest {
         val gifBytes = out.toByteArray()
         assertTrue("Encoded 480x270 GIF should be substantial", gifBytes.size > 5_000)
 
-        // Decode all frames back using standard ImageIO GIF reader to prove full spec compliance
-        val readers = ImageIO.getImageReadersByFormatName("gif")
+        // Decode all frames via host JDK ImageIO (reflection over public interfaces because android.jar omits javax.imageio)
+        val imageIoClass = Class.forName("javax.imageio.ImageIO")
+        val imageReaderClass = Class.forName("javax.imageio.ImageReader")
+        val imageInputStreamClass = Class.forName("javax.imageio.stream.ImageInputStream")
+        val bufferedImageClass = Class.forName("java.awt.image.BufferedImage")
+
+        val getReaders = imageIoClass.getMethod("getImageReadersByFormatName", String::class.java)
+        val createStream = imageIoClass.getMethod("createImageInputStream", Any::class.java)
+
+        @Suppress("UNCHECKED_CAST")
+        val readers = getReaders.invoke(null, "gif") as Iterator<Any>
         assertTrue("No GIF ImageIO reader available", readers.hasNext())
         val reader = readers.next()
+        val iis = createStream.invoke(null, ByteArrayInputStream(gifBytes) as InputStream)
         try {
-            ImageIO.createImageInputStream(ByteArrayInputStream(gifBytes)).use { iis ->
-                reader.input = iis
-                val count = reader.getNumImages(true)
-                assertEquals(frames, count)
-                for (i in 0 until count) {
-                    val img = reader.read(i)
-                    assertEquals(w, img.width)
-                    assertEquals(h, img.height)
-                    // Spot check pixel is non-zero opaque RGB
-                    val px = img.getRGB(w / 2, h / 2)
-                    assertTrue("Center pixel should be opaque", ((px ushr 24) and 0xFF) == 0xFF)
-                }
+            imageReaderClass.getMethod("setInput", Any::class.java).invoke(reader, iis)
+            val count = imageReaderClass.getMethod("getNumImages", Boolean::class.javaPrimitiveType)
+                .invoke(reader, true) as Int
+            assertEquals("Expected all $frames frames to decode", frames, count)
+
+            val readMethod = imageReaderClass.getMethod("read", Int::class.javaPrimitiveType)
+            val getWidth = bufferedImageClass.getMethod("getWidth")
+            val getHeight = bufferedImageClass.getMethod("getHeight")
+            val getRgb = bufferedImageClass.getMethod("getRGB", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+
+            for (i in 0 until count) {
+                val img = readMethod.invoke(reader, i)
+                assertEquals(w, getWidth.invoke(img) as Int)
+                assertEquals(h, getHeight.invoke(img) as Int)
+                val px = getRgb.invoke(img, w / 2, h / 2) as Int
+                assertTrue("Center pixel should be opaque", ((px ushr 24) and 0xFF) == 0xFF)
             }
         } finally {
-            reader.dispose()
+            iis?.let { imageInputStreamClass.getMethod("close").invoke(it) }
+            imageReaderClass.getMethod("dispose").invoke(reader)
         }
     }
 }
