@@ -49,7 +49,7 @@ object MediaStorage {
             val locationLabel: String
 
             if (saveToGallery) {
-                if (mediaType == MediaType.PHOTO) {
+                if (mimeType.startsWith("image/", ignoreCase = true)) {
                     collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
                     relativePath = "${Environment.DIRECTORY_PICTURES}/Snag"
                     locationLabel = "Pictures / Snag"

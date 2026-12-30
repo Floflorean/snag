@@ -42,6 +42,7 @@ data class SnagUiState(
     val isDarkAmoled: Boolean = true,
     val autoDownloadOnShare: Boolean = true,
     val saveToGallery: Boolean = true,
+    val convertGifsToGif: Boolean = true,
     val hasInstagramSession: Boolean = false,
     val activeTab: SnagTab = SnagTab.DOWNLOAD,
     val historyFilter: HistoryFilter = HistoryFilter.ALL,
@@ -90,6 +91,7 @@ class SnagViewModel(application: Application) : AndroidViewModel(application) {
                     isDarkAmoled = loaded.isDarkAmoled,
                     autoDownloadOnShare = loaded.autoDownloadOnShare,
                     saveToGallery = loaded.saveToGallery,
+                    convertGifsToGif = loaded.convertGifsToGif,
                     hasInstagramSession = InstagramExtractor.hasSessionCookie(),
                     history = loaded.history
                 )
@@ -105,6 +107,7 @@ class SnagViewModel(application: Application) : AndroidViewModel(application) {
                     isDarkAmoled = loaded.isDarkAmoled,
                     autoDownloadOnShare = loaded.autoDownloadOnShare,
                     saveToGallery = loaded.saveToGallery,
+                    convertGifsToGif = loaded.convertGifsToGif,
                     hasInstagramSession = InstagramExtractor.hasSessionCookie(),
                     history = loaded.history
                 )
@@ -148,6 +151,13 @@ class SnagViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(saveToGallery = enabled) }
         viewModelScope.launch {
             runCatching { repository.update { it.copy(saveToGallery = enabled) } }
+        }
+    }
+
+    fun toggleConvertGifsToGif(enabled: Boolean) {
+        _uiState.update { it.copy(convertGifsToGif = enabled) }
+        viewModelScope.launch {
+            runCatching { repository.update { it.copy(convertGifsToGif = enabled) } }
         }
     }
 
@@ -302,7 +312,8 @@ class SnagViewModel(application: Application) : AndroidViewModel(application) {
         val batch = downloader.downloadAll(
             post = post,
             items = chosen,
-            saveToGallery = _uiState.value.saveToGallery
+            saveToGallery = _uiState.value.saveToGallery,
+            convertGifsToGif = _uiState.value.convertGifsToGif
         ) { p ->
             _uiState.update {
                 it.copy(
@@ -312,7 +323,8 @@ class SnagViewModel(application: Application) : AndroidViewModel(application) {
                         totalCount = p.totalCount,
                         bytesRead = p.bytesRead,
                         totalBytes = p.totalBytes,
-                        overallProgress = p.overallProgress
+                        overallProgress = p.overallProgress,
+                        statusLabel = p.statusLabel
                     )
                 )
             }

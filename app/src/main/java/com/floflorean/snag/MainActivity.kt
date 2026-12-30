@@ -185,11 +185,13 @@ class MainActivity : ComponentActivity() {
                         SettingsSheet(
                             autoDownloadOnShare = uiState.autoDownloadOnShare,
                             saveToGallery = uiState.saveToGallery,
+                            convertGifsToGif = uiState.convertGifsToGif,
                             hasInstagramSession = uiState.hasInstagramSession,
                             historyCount = uiState.history.size,
                             onDismiss = { showSettings = false },
                             onToggleAutoDownload = viewModel::toggleAutoDownloadOnShare,
                             onToggleSaveToGallery = viewModel::toggleSaveToGallery,
+                            onToggleConvertGifsToGif = viewModel::toggleConvertGifsToGif,
                             onInstagramSignIn = {
                                 igLoginLauncher.launch(Intent(context, InstagramLoginActivity::class.java))
                             },

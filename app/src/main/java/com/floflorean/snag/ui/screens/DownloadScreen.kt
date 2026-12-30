@@ -469,7 +469,7 @@ fun DownloadingCardContent(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Downloading · $percent%",
+                    text = "${job.statusLabel ?: "Downloading"} · $percent%",
                     color = colors.textPrimary,
                     style = SnagType.SectionTitle.copy(fontFeatureSettings = "tnum")
                 )

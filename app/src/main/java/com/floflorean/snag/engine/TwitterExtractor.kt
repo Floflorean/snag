@@ -177,8 +177,9 @@ class TwitterExtractor(private val client: OkHttpClient) {
         videos.forEachIndexed { idx, el ->
             val obj = el as? JsonObject ?: return@forEachIndexed
             val typeStr = obj.str("type").orEmpty().lowercase()
-            val mediaType = if (typeStr == "gif") MediaType.GIF else MediaType.VIDEO
             val bestMp4 = pickBestVariantUrl(obj.arr("variants")) ?: obj.str("url") ?: return@forEachIndexed
+            val isGif = typeStr == "gif" || typeStr == "animated_gif" || isTweetGifUrl(bestMp4) || isTweetGifUrl(obj.str("url"))
+            val mediaType = if (isGif) MediaType.GIF else MediaType.VIDEO
             val durationMs = obj.double("duration")?.let { (it * 1000.0).roundToLong() }
             out += RemoteMediaItem(
                 id = "${tweetId}_v_${idx + 1}",
@@ -210,9 +211,10 @@ class TwitterExtractor(private val client: OkHttpClient) {
                 width = obj.int("width"),
                 height = obj.int("height")
             )
-        } else if (kind == "video" || kind == "gif" || obj.arr("variants") != null) {
-            val mediaType = if (kind == "gif") MediaType.GIF else MediaType.VIDEO
+        } else if (kind == "video" || kind == "gif" || kind == "animated_gif" || obj.arr("variants") != null) {
             val bestMp4 = pickBestVariantUrl(obj.arr("variants")) ?: obj.str("url") ?: return null
+            val isGif = kind == "gif" || kind == "animated_gif" || isTweetGifUrl(bestMp4) || isTweetGifUrl(obj.str("url"))
+            val mediaType = if (isGif) MediaType.GIF else MediaType.VIDEO
             val durationMs = obj.double("duration")?.let { (it * 1000.0).roundToLong() }
             RemoteMediaItem(
                 id = id,
@@ -275,11 +277,12 @@ class TwitterExtractor(private val client: OkHttpClient) {
                         durationMs = durationMs
                     )
                 }
-                "video" -> {
+                "video", "animated_gif" -> {
+                    val isGif = typeStr == "animated_gif" || isTweetGifUrl(url)
                     items += RemoteMediaItem(
                         id = "${tweetId}_vx_${idx + 1}",
                         url = url,
-                        type = MediaType.VIDEO,
+                        type = if (isGif) MediaType.GIF else MediaType.VIDEO,
                         extension = "mp4",
                         mimeType = "video/mp4",
                         thumbnailUrl = obj.str("thumbnail_url"),
@@ -295,13 +298,18 @@ class TwitterExtractor(private val client: OkHttpClient) {
             val urls = root.arr("mediaURLs").orEmpty()
             urls.forEachIndexed { idx, el ->
                 val url = (el as? JsonPrimitive)?.contentOrNull ?: return@forEachIndexed
-                val isVideo = url.contains(".mp4", ignoreCase = true) || url.contains("video.twimg.com", ignoreCase = true)
+                val isGif = isTweetGifUrl(url)
+                val isVideo = isGif || url.contains(".mp4", ignoreCase = true) || url.contains("video.twimg.com", ignoreCase = true)
                 val finalUrl = if (isVideo) url else upgradeTwitterPhotoUrl(url)
                 val ext = if (isVideo) "mp4" else guessImageExtension(finalUrl)
                 items += RemoteMediaItem(
                     id = "${tweetId}_vxu_${idx + 1}",
                     url = finalUrl,
-                    type = if (isVideo) MediaType.VIDEO else MediaType.PHOTO,
+                    type = when {
+                        isGif -> MediaType.GIF
+                        isVideo -> MediaType.VIDEO
+                        else -> MediaType.PHOTO
+                    },
                     extension = ext,
                     mimeType = when (ext) {
                         "mp4" -> "video/mp4"
@@ -342,14 +350,15 @@ class TwitterExtractor(private val client: OkHttpClient) {
             val height = origInfo?.int("height")
             val thumb = obj.str("media_url_https")
 
-            if (typeStr == "video" || typeStr == "animated_gif") {
+            if (typeStr == "video" || typeStr == "animated_gif" || typeStr == "gif") {
                 val videoInfo = obj.obj("video_info")
                 val bestUrl = pickBestVariantUrl(videoInfo?.arr("variants")) ?: return@forEachIndexed
+                val isGif = typeStr == "animated_gif" || typeStr == "gif" || isTweetGifUrl(bestUrl)
                 val durationMs = videoInfo?.long("duration_millis")
                 items += RemoteMediaItem(
                     id = "${tweetId}_syn_${idx + 1}",
                     url = bestUrl,
-                    type = if (typeStr == "animated_gif") MediaType.GIF else MediaType.VIDEO,
+                    type = if (isGif) MediaType.GIF else MediaType.VIDEO,
                     extension = "mp4",
                     mimeType = "video/mp4",
                     thumbnailUrl = thumb,
@@ -416,6 +425,9 @@ class TwitterExtractor(private val client: OkHttpClient) {
             else -> "jpg"
         }
     }
+
+    private fun isTweetGifUrl(url: String?): Boolean =
+        url?.contains("/tweet_video/", ignoreCase = true) == true
 
     private fun computeSyndicationToken(tweetId: String): String {
         val num = tweetId.toDoubleOrNull() ?: return "0"

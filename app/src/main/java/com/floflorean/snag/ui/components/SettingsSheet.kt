@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.GifBox
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -44,11 +45,13 @@ import com.floflorean.snag.ui.theme.SnagType
 fun SettingsSheet(
     autoDownloadOnShare: Boolean,
     saveToGallery: Boolean,
+    convertGifsToGif: Boolean,
     hasInstagramSession: Boolean,
     historyCount: Int,
     onDismiss: () -> Unit,
     onToggleAutoDownload: (Boolean) -> Unit,
     onToggleSaveToGallery: (Boolean) -> Unit,
+    onToggleConvertGifsToGif: (Boolean) -> Unit,
     onInstagramSignIn: () -> Unit,
     onInstagramSignOut: () -> Unit,
     onClearHistory: () -> Unit
@@ -117,6 +120,25 @@ fun SettingsSheet(
                     onCheckedChange = {
                         haptics.toggle(it)
                         onToggleSaveToGallery(it)
+                    }
+                )
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = colors.divider,
+                    modifier = Modifier.padding(start = 52.dp)
+                )
+                SettingsToggleRow(
+                    icon = Icons.Rounded.GifBox,
+                    title = "Convert GIFs to .gif",
+                    subtitle = if (convertGifsToGif) {
+                        "Auto-convert X GIFs from MP4 to looping .gif"
+                    } else {
+                        "Keep original MP4"
+                    },
+                    checked = convertGifsToGif,
+                    onCheckedChange = {
+                        haptics.toggle(it)
+                        onToggleConvertGifsToGif(it)
                     }
                 )
             }

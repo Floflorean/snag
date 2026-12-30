@@ -77,6 +77,7 @@ data class SnagState(
     val isDarkAmoled: Boolean = true,
     val autoDownloadOnShare: Boolean = true,
     val saveToGallery: Boolean = true,
+    val convertGifsToGif: Boolean = true,
     val history: List<DownloadHistoryItem> = emptyList()
 )
 
@@ -90,7 +91,8 @@ sealed interface DownloadJobState {
         val totalCount: Int,
         val bytesRead: Long,
         val totalBytes: Long,
-        val overallProgress: Float
+        val overallProgress: Float,
+        val statusLabel: String? = null
     ) : DownloadJobState
     data class Completed(
         val post: ExtractedPost,

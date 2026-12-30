@@ -111,4 +111,33 @@ class TwitterExtractorParserTest {
         assertEquals("https://video.twimg.com/hi.mp4", post!!.items[0].url)
         assertEquals(8_000L, post.items[0].durationMs)
     }
+
+    @Test
+    fun parseFxTwitterJson_detectsTweetVideoUrlAsGifEvenIfTypeSaysVideo() {
+        val sample = """
+            {
+              "code": 200,
+              "tweet": {
+                "text": "gif test",
+                "author": { "screen_name": "catgifs", "name": "Cat GIFs" },
+                "media": {
+                  "videos": [
+                    {
+                      "type": "video",
+                      "url": "https://video.twimg.com/tweet_video/Fxyz123.mp4",
+                      "thumbnail_url": "https://pbs.twimg.com/tweet_video_thumb/Fxyz123.jpg",
+                      "width": 498,
+                      "height": 280
+                    }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+
+        val post = extractor.parseFxTwitterJson(sample, "777", "https://x.com/catgifs/status/777")
+        assertNotNull(post)
+        assertEquals(1, post!!.items.size)
+        assertEquals(MediaType.GIF, post.items[0].type)
+    }
 }

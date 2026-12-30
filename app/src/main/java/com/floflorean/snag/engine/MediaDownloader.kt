@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import com.floflorean.snag.data.DownloadHistoryItem
 import com.floflorean.snag.data.ExtractedPost
+import com.floflorean.snag.data.MediaType
 import com.floflorean.snag.data.RemoteMediaItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -19,7 +20,8 @@ data class DownloadBatchProgress(
     val totalCount: Int,
     val bytesRead: Long,
     val totalBytes: Long,
-    val overallProgress: Float
+    val overallProgress: Float,
+    val statusLabel: String? = null
 )
 
 data class DownloadBatchResult(
@@ -40,6 +42,7 @@ class MediaDownloader(
         post: ExtractedPost,
         items: List<RemoteMediaItem>,
         saveToGallery: Boolean,
+        convertGifsToGif: Boolean = true,
         onProgress: (DownloadBatchProgress) -> Unit
     ): DownloadBatchResult = withContext(Dispatchers.IO) {
         val stagingDir = MediaStorage.stagingDir(context)
@@ -53,9 +56,13 @@ class MediaDownloader(
         val idStem = UrlParser.sanitizeFileStem(post.postId, "media").take(20)
 
         items.forEachIndexed { index, item ->
+            val shouldConvertGif = item.type == MediaType.GIF &&
+                convertGifsToGif &&
+                item.extension.equals("mp4", ignoreCase = true)
             val suffix = if (items.size > 1) "_${index + 1}" else ""
-            val fileName = "${post.platform.badge.lowercase()}_${authorStem}_${idStem}${suffix}.${item.extension}"
+            val baseFileName = "${post.platform.badge.lowercase()}_${authorStem}_${idStem}${suffix}"
             val tempFile = File(stagingDir, "dl_${UUID.randomUUID()}.${item.extension}")
+            val gifTempFile = if (shouldConvertGif) File(stagingDir, "gif_${UUID.randomUUID()}.gif") else null
             var lastEmitMs = 0L
             var lastOverall = -1f
 
@@ -78,6 +85,7 @@ class MediaDownloader(
                     val totalBytes = body.contentLength().coerceAtLeast(0L)
                     val buffer = ByteArray(16 * 1024)
                     var readTotal = 0L
+                    val dlWeight = if (shouldConvertGif) 0.45f else 1f
 
                     body.byteStream().use { input ->
                         tempFile.outputStream().use { output ->
@@ -92,7 +100,7 @@ class MediaDownloader(
                                 } else {
                                     0.5f
                                 }
-                                val overall = ((index + fileFraction) / total.toFloat()).coerceIn(0f, 1f)
+                                val overall = ((index + fileFraction * dlWeight) / total.toFloat()).coerceIn(0f, 1f)
                                 val now = SystemClock.elapsedRealtime()
                                 if (overall >= 1f || abs(overall - lastOverall) >= 0.01f || (now - lastEmitMs) >= 60L) {
                                     lastEmitMs = now
@@ -117,11 +125,52 @@ class MediaDownloader(
                         return@use
                     }
 
+                    var fileToSave = tempFile
+                    var outExtension = item.extension
+                    var outMimeType = item.mimeType
+
+                    if (shouldConvertGif && gifTempFile != null) {
+                        onProgress(
+                            DownloadBatchProgress(
+                                currentIndex = index,
+                                totalCount = total,
+                                bytesRead = 0L,
+                                totalBytes = 0L,
+                                overallProgress = ((index + 0.45f) / total.toFloat()).coerceIn(0f, 1f),
+                                statusLabel = "Converting to GIF"
+                            )
+                        )
+                        val converted = Mp4ToGifConverter.convert(tempFile, gifTempFile) { convFrac ->
+                            val overall = ((index + 0.45f + convFrac * 0.55f) / total.toFloat()).coerceIn(0f, 1f)
+                            val now = SystemClock.elapsedRealtime()
+                            if (convFrac >= 1f || abs(overall - lastOverall) >= 0.02f || (now - lastEmitMs) >= 80L) {
+                                lastEmitMs = now
+                                lastOverall = overall
+                                onProgress(
+                                    DownloadBatchProgress(
+                                        currentIndex = index,
+                                        totalCount = total,
+                                        bytesRead = 0L,
+                                        totalBytes = 0L,
+                                        overallProgress = overall,
+                                        statusLabel = "Converting to GIF"
+                                    )
+                                )
+                            }
+                        }
+                        if (converted && gifTempFile.exists() && gifTempFile.length() > 0L) {
+                            fileToSave = gifTempFile
+                            outExtension = "gif"
+                            outMimeType = "image/gif"
+                        }
+                    }
+
+                    val fileName = "$baseFileName.$outExtension"
                     val persisted = MediaStorage.saveToDevice(
                         context = context,
-                        sourceFile = tempFile,
+                        sourceFile = fileToSave,
                         displayName = fileName,
-                        mimeType = item.mimeType,
+                        mimeType = outMimeType,
                         mediaType = item.type,
                         saveToGallery = saveToGallery
                     )
@@ -136,7 +185,7 @@ class MediaDownloader(
                         mediaType = item.type,
                         fileName = persisted.fileName,
                         savedUri = persisted.uriString,
-                        mimeType = item.mimeType,
+                        mimeType = outMimeType,
                         sizeBytes = persisted.sizeBytes,
                         sourceUrl = post.sourceUrl,
                         authorHandle = post.authorHandle,
@@ -162,6 +211,9 @@ class MediaDownloader(
             } finally {
                 if (tempFile.exists()) {
                     runCatching { tempFile.delete() }
+                }
+                if (gifTempFile != null && gifTempFile.exists()) {
+                    runCatching { gifTempFile.delete() }
                 }
             }
         }

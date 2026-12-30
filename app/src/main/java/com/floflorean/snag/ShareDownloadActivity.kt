@@ -136,7 +136,7 @@ class ShareDownloadViewModel(application: Application) : AndroidViewModel(applic
                 headerSubtitle = "Snag · ${parsed.platform.displayName}",
                 jobState = DownloadJobState.Resolving(parsed.originalUrl, parsed.platform)
             )
-            startExtraction(parsed, loaded.autoDownloadOnShare, loaded.saveToGallery)
+            startExtraction(parsed, loaded.autoDownloadOnShare, loaded.saveToGallery, loaded.convertGifsToGif)
         }
     }
 
@@ -144,7 +144,7 @@ class ShareDownloadViewModel(application: Application) : AndroidViewModel(applic
         val st = _uiState.value
         val parsed = st.parsedLink ?: return
         val auto = forceAutoDownload ?: st.appState.autoDownloadOnShare
-        startExtraction(parsed, auto, st.appState.saveToGallery)
+        startExtraction(parsed, auto, st.appState.saveToGallery, st.appState.convertGifsToGif)
     }
 
     fun toggleSelectedItem(itemId: String) {
@@ -162,7 +162,7 @@ class ShareDownloadViewModel(application: Application) : AndroidViewModel(applic
         if (chosen.isEmpty()) return
         activeJob?.cancel()
         activeJob = viewModelScope.launch {
-            runDownload(ready.post, ready.selectedIds, st.appState.saveToGallery)
+            runDownload(ready.post, ready.selectedIds, st.appState.saveToGallery, st.appState.convertGifsToGif)
         }
     }
 
@@ -171,7 +171,12 @@ class ShareDownloadViewModel(application: Application) : AndroidViewModel(applic
         activeJob = null
     }
 
-    private fun startExtraction(parsed: ParsedMediaLink, autoDownload: Boolean, saveToGallery: Boolean) {
+    private fun startExtraction(
+        parsed: ParsedMediaLink,
+        autoDownload: Boolean,
+        saveToGallery: Boolean,
+        convertGifsToGif: Boolean
+    ) {
         activeJob?.cancel()
         activeJob = viewModelScope.launch {
             _uiState.update {
@@ -194,7 +199,7 @@ class ShareDownloadViewModel(application: Application) : AndroidViewModel(applic
                             )
                         }
                         if (autoDownload) {
-                            runDownload(post, post.items.map { it.id }.toSet(), saveToGallery)
+                            runDownload(post, post.items.map { it.id }.toSet(), saveToGallery, convertGifsToGif)
                         } else {
                             _uiState.update {
                                 it.copy(
@@ -236,7 +241,12 @@ class ShareDownloadViewModel(application: Application) : AndroidViewModel(applic
         }
     }
 
-    private suspend fun runDownload(post: ExtractedPost, selectedIds: Set<String>, saveToGallery: Boolean) {
+    private suspend fun runDownload(
+        post: ExtractedPost,
+        selectedIds: Set<String>,
+        saveToGallery: Boolean,
+        convertGifsToGif: Boolean
+    ) {
         val chosen = post.items.filter { it.id in selectedIds }
         if (chosen.isEmpty()) return
         _uiState.update {
@@ -254,7 +264,8 @@ class ShareDownloadViewModel(application: Application) : AndroidViewModel(applic
         val batch = downloader.downloadAll(
             post = post,
             items = chosen,
-            saveToGallery = saveToGallery
+            saveToGallery = saveToGallery,
+            convertGifsToGif = convertGifsToGif
         ) { p ->
             _uiState.update {
                 it.copy(
@@ -264,7 +275,8 @@ class ShareDownloadViewModel(application: Application) : AndroidViewModel(applic
                         totalCount = p.totalCount,
                         bytesRead = p.bytesRead,
                         totalBytes = p.totalBytes,
-                        overallProgress = p.overallProgress
+                        overallProgress = p.overallProgress,
+                        statusLabel = p.statusLabel
                     )
                 )
             }
