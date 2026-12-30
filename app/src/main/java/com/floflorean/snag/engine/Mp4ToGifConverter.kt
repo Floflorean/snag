@@ -3,13 +3,18 @@ package com.floflorean.snag.engine
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.os.Build
+import com.arthenica.ffmpegkit.FFmpegKit
+import com.arthenica.ffmpegkit.FFprobeKit
+import com.arthenica.ffmpegkit.ReturnCode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.BufferedOutputStream
 import java.io.File
+import kotlin.coroutines.resume
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -19,9 +24,9 @@ data class GifConversionResult(
 )
 
 /**
- * Converts a looping MP4 (such as an X/Twitter GIF) into a real looping animated .gif
- * using Android's native [MediaMetadataRetriever] and [AnimatedGifEncoder].
- * Zero FFmpeg dependency keeps Snag under ~1.3 MB.
+ * Converts a downloaded MP4 into a real looping animated .gif (`image/gif`).
+ * Uses FFmpegKit's 2-pass `palettegen` / `paletteuse` filtergraph (same proven engine as Shift),
+ * with Android's native [MediaMetadataRetriever] + [AnimatedGifEncoder] kept as a fallback.
  */
 object Mp4ToGifConverter {
 
@@ -37,15 +42,109 @@ object Mp4ToGifConverter {
             return@withContext GifConversionResult(false, "Input MP4 file is missing or empty")
         }
 
+        // Primary: FFmpegKit palettegen/paletteuse (battle-tested in Shift)
+        val ffmpegResult = convertWithFfmpeg(inputMp4, outputGif, onProgress)
+        if (ffmpegResult.success) {
+            return@withContext ffmpegResult
+        }
+
+        // Fallback: native MediaMetadataRetriever + pure-Kotlin AnimatedGifEncoder
+        val fallbackResult = convertWithRetriever(inputMp4, outputGif, onProgress)
+        if (fallbackResult.success) {
+            return@withContext fallbackResult
+        }
+
+        GifConversionResult(false, ffmpegResult.error ?: fallbackResult.error ?: "GIF conversion failed")
+    }
+
+    private suspend fun convertWithFfmpeg(
+        inputMp4: File,
+        outputGif: File,
+        onProgress: (Float) -> Unit
+    ): GifConversionResult {
+        return try {
+            val durationMs = runCatching {
+                val info = FFprobeKit.getMediaInformation(inputMp4.absolutePath).mediaInformation
+                val sec = info?.duration?.toDoubleOrNull() ?: 0.0
+                (sec * 1000.0).toLong().coerceAtLeast(0L)
+            }.getOrDefault(0L)
+
+            val filter = "fps=15,scale=min(iw\\,540):-1:flags=lanczos,split[s0][s1];" +
+                "[s0]palettegen=max_colors=128[p];[s1][p]paletteuse=dither=bayer"
+            val args = arrayOf(
+                "-y",
+                "-i", inputMp4.absolutePath,
+                "-vf", filter,
+                "-loop", "0",
+                outputGif.absolutePath
+            )
+
+            val errorMsg = suspendCancellableCoroutine<String?> { cont ->
+                val session = FFmpegKit.executeWithArgumentsAsync(
+                    args,
+                    { completed ->
+                        val rc = completed.returnCode
+                        when {
+                            ReturnCode.isSuccess(rc) -> {
+                                if (cont.isActive) cont.resume(null)
+                            }
+                            ReturnCode.isCancel(rc) -> {
+                                if (cont.isActive) cont.cancel(CancellationException("Conversion cancelled"))
+                            }
+                            else -> {
+                                val detail = completed.failStackTrace
+                                    ?.lineSequence()
+                                    ?.lastOrNull { it.isNotBlank() }
+                                    ?: "FFmpeg exited with code ${rc?.value ?: -1}"
+                                if (cont.isActive) cont.resume(detail)
+                            }
+                        }
+                    },
+                    null,
+                    { stats ->
+                        if (durationMs > 0L) {
+                            val ratio = (stats.time.toDouble() / durationMs.toDouble()).toFloat().coerceIn(0f, 0.99f)
+                            onProgress(ratio)
+                        }
+                    }
+                )
+                cont.invokeOnCancellation {
+                    FFmpegKit.cancel(session.sessionId)
+                }
+            }
+
+            if (errorMsg != null) {
+                runCatching { outputGif.delete() }
+                GifConversionResult(false, errorMsg)
+            } else if (outputGif.exists() && outputGif.length() > 0L) {
+                onProgress(1f)
+                GifConversionResult(true)
+            } else {
+                GifConversionResult(false, "FFmpeg produced an empty GIF")
+            }
+        } catch (ce: CancellationException) {
+            runCatching { outputGif.delete() }
+            throw ce
+        } catch (t: Throwable) {
+            runCatching { outputGif.delete() }
+            GifConversionResult(false, t.message ?: t.javaClass.simpleName)
+        }
+    }
+
+    private suspend fun convertWithRetriever(
+        inputMp4: File,
+        outputGif: File,
+        onProgress: (Float) -> Unit
+    ): GifConversionResult {
         val retriever = MediaMetadataRetriever()
-        try {
+        return try {
             retriever.setDataSource(inputMp4.absolutePath)
 
             val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull()
-                ?: return@withContext GifConversionResult(false, "Could not read video duration")
+                ?: return GifConversionResult(false, "Could not read video duration")
             if (durationMs <= 0L) {
-                return@withContext GifConversionResult(false, "Video duration is zero")
+                return GifConversionResult(false, "Video duration is zero")
             }
 
             val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
@@ -55,10 +154,9 @@ object Mp4ToGifConverter {
             var rawH = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
                 ?.toIntOrNull()
 
-            // Fall back to first decoded frame dimensions if container metadata is missing
             if (rawW == null || rawH == null || rawW <= 0 || rawH <= 0) {
                 val probe = extractFrameWithFallback(retriever, 0L, null, null)
-                    ?: return@withContext GifConversionResult(false, "Could not decode initial frame")
+                    ?: return GifConversionResult(false, "Could not decode initial frame")
                 try {
                     rawW = probe.width
                     rawH = probe.height
@@ -69,7 +167,7 @@ object Mp4ToGifConverter {
 
             val (srcW, srcH) = if (rotation == 90 || rotation == 270) rawH to rawW else rawW to rawH
             if (srcW <= 0 || srcH <= 0) {
-                return@withContext GifConversionResult(false, "Invalid video dimensions (${srcW}x${srcH})")
+                return GifConversionResult(false, "Invalid video dimensions (${srcW}x${srcH})")
             }
 
             val maxSide = max(srcW, srcH)
@@ -82,15 +180,14 @@ object Mp4ToGifConverter {
                 durationMs <= 15_000L -> 12
                 else -> 10
             }
-            val rawFrameCount = ((durationMs / 1000.0) * baseFps).roundToInt().coerceAtLeast(1)
-            val frameCount = rawFrameCount.coerceAtMost(MAX_FRAMES)
+            val frameCount = ((durationMs / 1000.0) * baseFps).roundToInt().coerceIn(1, MAX_FRAMES)
             val stepMs = (durationMs.toDouble() / frameCount.toDouble()).coerceAtLeast(40.0)
             val delayMs = stepMs.roundToInt().coerceAtLeast(40)
             val maxTimeUs = ((durationMs - 1L).coerceAtLeast(0L)) * 1000L
 
             val pixelBuffer = IntArray(targetW * targetH)
             val encoder = AnimatedGifEncoder().apply {
-                setRepeat(0) // infinite loop
+                setRepeat(0)
                 setDelay(delayMs)
                 setQuality(10)
             }
@@ -98,7 +195,7 @@ object Mp4ToGifConverter {
             var encodedFrames = 0
             BufferedOutputStream(outputGif.outputStream(), 32 * 1024).use { bos ->
                 if (!encoder.start(bos)) {
-                    return@withContext GifConversionResult(false, "Could not start GIF encoder")
+                    return GifConversionResult(false, "Could not start GIF encoder")
                 }
 
                 for (i in 0 until frameCount) {
@@ -129,11 +226,11 @@ object Mp4ToGifConverter {
                 if (encodedFrames == 0) {
                     encoder.finish()
                     runCatching { outputGif.delete() }
-                    return@withContext GifConversionResult(false, "No frames could be decoded from MP4")
+                    return GifConversionResult(false, "No frames could be decoded from MP4")
                 }
                 if (!encoder.finish()) {
                     runCatching { outputGif.delete() }
-                    return@withContext GifConversionResult(false, "Failed to finalize GIF stream")
+                    return GifConversionResult(false, "Failed to finalize GIF stream")
                 }
             }
 
@@ -153,10 +250,6 @@ object Mp4ToGifConverter {
         }
     }
 
-    /**
-     * Ensures the returned bitmap is readable by [Bitmap.getPixels] on Android 8–15,
-     * copying hardware-backed bitmaps (common on Samsung One UI) to software ARGB_8888.
-     */
     private fun ensureSoftwareArgb8888(src: Bitmap): Bitmap {
         val isHardware = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && src.config == Bitmap.Config.HARDWARE
         if (!isHardware && src.config == Bitmap.Config.ARGB_8888) {
@@ -182,20 +275,9 @@ object Mp4ToGifConverter {
                     val params = MediaMetadataRetriever.BitmapParams().apply {
                         preferredConfig = Bitmap.Config.ARGB_8888
                     }
-                    retriever.getScaledFrameAtTime(
-                        timeUs,
-                        MediaMetadataRetriever.OPTION_CLOSEST,
-                        targetW,
-                        targetH,
-                        params
-                    )
+                    retriever.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST, targetW, targetH, params)
                 } else {
-                    retriever.getScaledFrameAtTime(
-                        timeUs,
-                        MediaMetadataRetriever.OPTION_CLOSEST,
-                        targetW,
-                        targetH
-                    )
+                    retriever.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST, targetW, targetH)
                 }
             }.getOrNull()
             if (scaled != null) return scaled

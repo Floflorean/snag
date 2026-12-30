@@ -42,7 +42,7 @@ class MediaDownloader(
         post: ExtractedPost,
         items: List<RemoteMediaItem>,
         saveToGallery: Boolean,
-        convertGifsToGif: Boolean = true,
+        convertVideosToGif: Boolean = false,
         onProgress: (DownloadBatchProgress) -> Unit
     ): DownloadBatchResult = withContext(Dispatchers.IO) {
         val stagingDir = MediaStorage.stagingDir(context)
@@ -56,8 +56,8 @@ class MediaDownloader(
         val idStem = UrlParser.sanitizeFileStem(post.postId, "media").take(20)
 
         items.forEachIndexed { index, item ->
-            val shouldConvertGif = item.type == MediaType.GIF &&
-                convertGifsToGif &&
+            val shouldConvertGif = convertVideosToGif &&
+                (item.type == MediaType.GIF || item.type == MediaType.VIDEO) &&
                 item.extension.equals("mp4", ignoreCase = true)
             val suffix = if (items.size > 1) "_${index + 1}" else ""
             val baseFileName = "${post.platform.badge.lowercase()}_${authorStem}_${idStem}${suffix}"

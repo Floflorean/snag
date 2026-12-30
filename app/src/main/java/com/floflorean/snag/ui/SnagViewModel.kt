@@ -8,6 +8,7 @@ import com.floflorean.snag.data.DownloadJobState
 import com.floflorean.snag.data.ExtractedPost
 import com.floflorean.snag.data.ExtractionResult
 import com.floflorean.snag.data.HistoryFilter
+import com.floflorean.snag.data.MediaType
 import com.floflorean.snag.data.Platform
 import com.floflorean.snag.data.SnagRepository
 import com.floflorean.snag.engine.InstagramExtractor
@@ -209,9 +210,24 @@ class SnagViewModel(application: Application) : AndroidViewModel(application) {
             notify("Select at least one item")
             return
         }
+        val selectedIds = items.map { it.id }.toSet()
+        if (items.any { it.type == MediaType.VIDEO || it.type == MediaType.GIF }) {
+            _uiState.update {
+                it.copy(jobState = DownloadJobState.ConfirmGif(ready.post, selectedIds))
+            }
+            return
+        }
         activeJob?.cancel()
         activeJob = viewModelScope.launch {
-            runDownload(ready.post, items.map { it.id }.toSet())
+            runDownload(ready.post, selectedIds, convertVideosToGif = false)
+        }
+    }
+
+    fun confirmGifChoice(convertToGif: Boolean) {
+        val confirm = _uiState.value.jobState as? DownloadJobState.ConfirmGif ?: return
+        activeJob?.cancel()
+        activeJob = viewModelScope.launch {
+            runDownload(confirm.post, confirm.selectedIds, convertVideosToGif = convertToGif)
         }
     }
 
@@ -249,14 +265,21 @@ class SnagViewModel(application: Application) : AndroidViewModel(application) {
                 when (result) {
                     is ExtractionResult.Success -> {
                         val post = result.post
+                        val allIds = post.items.map { it.id }.toSet()
                         if (autoDownload) {
-                            runDownload(post, post.items.map { it.id }.toSet())
+                            if (post.items.any { it.type == MediaType.VIDEO || it.type == MediaType.GIF }) {
+                                _uiState.update {
+                                    it.copy(jobState = DownloadJobState.ConfirmGif(post, allIds))
+                                }
+                            } else {
+                                runDownload(post, allIds, convertVideosToGif = false)
+                            }
                         } else {
                             _uiState.update {
                                 it.copy(
                                     jobState = DownloadJobState.Ready(
                                         post = post,
-                                        selectedIds = post.items.map { m -> m.id }.toSet()
+                                        selectedIds = allIds
                                     )
                                 )
                             }
@@ -292,7 +315,11 @@ class SnagViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun runDownload(post: ExtractedPost, selectedIds: Set<String>) {
+    private suspend fun runDownload(
+        post: ExtractedPost,
+        selectedIds: Set<String>,
+        convertVideosToGif: Boolean
+    ) {
         val chosen = post.items.filter { it.id in selectedIds }
         if (chosen.isEmpty()) return
 
@@ -313,7 +340,7 @@ class SnagViewModel(application: Application) : AndroidViewModel(application) {
             post = post,
             items = chosen,
             saveToGallery = _uiState.value.saveToGallery,
-            convertGifsToGif = _uiState.value.convertGifsToGif
+            convertVideosToGif = convertVideosToGif
         ) { p ->
             _uiState.update {
                 it.copy(

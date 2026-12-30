@@ -50,6 +50,7 @@ import androidx.lifecycle.viewModelScope
 import com.floflorean.snag.data.DownloadJobState
 import com.floflorean.snag.data.ExtractedPost
 import com.floflorean.snag.data.ExtractionResult
+import com.floflorean.snag.data.MediaType
 import com.floflorean.snag.data.ParsedMediaLink
 import com.floflorean.snag.data.Platform
 import com.floflorean.snag.data.SnagRepository
@@ -62,6 +63,7 @@ import com.floflorean.snag.engine.UrlParser
 import com.floflorean.snag.ui.SnagHttpClient
 import com.floflorean.snag.ui.components.rememberAppHaptics
 import com.floflorean.snag.ui.screens.CompletedCardContent
+import com.floflorean.snag.ui.screens.ConfirmGifCardContent
 import com.floflorean.snag.ui.screens.DownloadingCardContent
 import com.floflorean.snag.ui.screens.FailedCardContent
 import com.floflorean.snag.ui.screens.MediaSelectionContent
@@ -136,7 +138,7 @@ class ShareDownloadViewModel(application: Application) : AndroidViewModel(applic
                 headerSubtitle = "Snag · ${parsed.platform.displayName}",
                 jobState = DownloadJobState.Resolving(parsed.originalUrl, parsed.platform)
             )
-            startExtraction(parsed, loaded.autoDownloadOnShare, loaded.saveToGallery, loaded.convertGifsToGif)
+            startExtraction(parsed, loaded.autoDownloadOnShare, loaded.saveToGallery)
         }
     }
 
@@ -144,7 +146,7 @@ class ShareDownloadViewModel(application: Application) : AndroidViewModel(applic
         val st = _uiState.value
         val parsed = st.parsedLink ?: return
         val auto = forceAutoDownload ?: st.appState.autoDownloadOnShare
-        startExtraction(parsed, auto, st.appState.saveToGallery, st.appState.convertGifsToGif)
+        startExtraction(parsed, auto, st.appState.saveToGallery)
     }
 
     fun toggleSelectedItem(itemId: String) {
@@ -160,9 +162,24 @@ class ShareDownloadViewModel(application: Application) : AndroidViewModel(applic
         val ready = st.jobState as? DownloadJobState.Ready ?: return
         val chosen = ready.post.items.filter { it.id in ready.selectedIds }
         if (chosen.isEmpty()) return
+        if (chosen.any { it.type == MediaType.VIDEO || it.type == MediaType.GIF }) {
+            _uiState.update {
+                it.copy(jobState = DownloadJobState.ConfirmGif(ready.post, ready.selectedIds))
+            }
+            return
+        }
         activeJob?.cancel()
         activeJob = viewModelScope.launch {
-            runDownload(ready.post, ready.selectedIds, st.appState.saveToGallery, st.appState.convertGifsToGif)
+            runDownload(ready.post, ready.selectedIds, st.appState.saveToGallery, convertVideosToGif = false)
+        }
+    }
+
+    fun confirmGifChoice(convertToGif: Boolean) {
+        val st = _uiState.value
+        val confirm = st.jobState as? DownloadJobState.ConfirmGif ?: return
+        activeJob?.cancel()
+        activeJob = viewModelScope.launch {
+            runDownload(confirm.post, confirm.selectedIds, st.appState.saveToGallery, convertVideosToGif = convertToGif)
         }
     }
 
@@ -174,8 +191,7 @@ class ShareDownloadViewModel(application: Application) : AndroidViewModel(applic
     private fun startExtraction(
         parsed: ParsedMediaLink,
         autoDownload: Boolean,
-        saveToGallery: Boolean,
-        convertGifsToGif: Boolean
+        saveToGallery: Boolean
     ) {
         activeJob?.cancel()
         activeJob = viewModelScope.launch {
@@ -190,6 +206,7 @@ class ShareDownloadViewModel(application: Application) : AndroidViewModel(applic
                 when (result) {
                     is ExtractionResult.Success -> {
                         val post = result.post
+                        val allIds = post.items.map { it.id }.toSet()
                         _uiState.update {
                             it.copy(
                                 headerTitle = post.authorHandle?.let { h -> "@$h" }
@@ -199,13 +216,19 @@ class ShareDownloadViewModel(application: Application) : AndroidViewModel(applic
                             )
                         }
                         if (autoDownload) {
-                            runDownload(post, post.items.map { it.id }.toSet(), saveToGallery, convertGifsToGif)
+                            if (post.items.any { it.type == MediaType.VIDEO || it.type == MediaType.GIF }) {
+                                _uiState.update {
+                                    it.copy(jobState = DownloadJobState.ConfirmGif(post, allIds))
+                                }
+                            } else {
+                                runDownload(post, allIds, saveToGallery, convertVideosToGif = false)
+                            }
                         } else {
                             _uiState.update {
                                 it.copy(
                                     jobState = DownloadJobState.Ready(
                                         post = post,
-                                        selectedIds = post.items.map { m -> m.id }.toSet()
+                                        selectedIds = allIds
                                     )
                                 )
                             }
@@ -245,7 +268,7 @@ class ShareDownloadViewModel(application: Application) : AndroidViewModel(applic
         post: ExtractedPost,
         selectedIds: Set<String>,
         saveToGallery: Boolean,
-        convertGifsToGif: Boolean
+        convertVideosToGif: Boolean
     ) {
         val chosen = post.items.filter { it.id in selectedIds }
         if (chosen.isEmpty()) return
@@ -265,7 +288,7 @@ class ShareDownloadViewModel(application: Application) : AndroidViewModel(applic
             post = post,
             items = chosen,
             saveToGallery = saveToGallery,
-            convertGifsToGif = convertGifsToGif
+            convertVideosToGif = convertVideosToGif
         ) { p ->
             _uiState.update {
                 it.copy(
@@ -472,6 +495,12 @@ class ShareDownloadActivity : ComponentActivity() {
                                 selectedIds = jobState.selectedIds,
                                 onToggleItem = viewModel::toggleSelectedItem,
                                 onDownloadSelected = viewModel::downloadSelected
+                            )
+                            is DownloadJobState.ConfirmGif -> ConfirmGifCardContent(
+                                post = jobState.post,
+                                selectedIds = jobState.selectedIds,
+                                onSaveAsMp4 = { viewModel.confirmGifChoice(false) },
+                                onConvertToGif = { viewModel.confirmGifChoice(true) }
                             )
                             is DownloadJobState.Downloading -> DownloadingCardContent(
                                 job = jobState,

@@ -85,6 +85,7 @@ sealed interface DownloadJobState {
     data object Idle : DownloadJobState
     data class Resolving(val url: String, val platform: Platform?) : DownloadJobState
     data class Ready(val post: ExtractedPost, val selectedIds: Set<String>) : DownloadJobState
+    data class ConfirmGif(val post: ExtractedPost, val selectedIds: Set<String>) : DownloadJobState
     data class Downloading(
         val post: ExtractedPost,
         val currentIndex: Int,

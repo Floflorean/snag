@@ -185,13 +185,11 @@ class MainActivity : ComponentActivity() {
                         SettingsSheet(
                             autoDownloadOnShare = uiState.autoDownloadOnShare,
                             saveToGallery = uiState.saveToGallery,
-                            convertGifsToGif = uiState.convertGifsToGif,
                             hasInstagramSession = uiState.hasInstagramSession,
                             historyCount = uiState.history.size,
                             onDismiss = { showSettings = false },
                             onToggleAutoDownload = viewModel::toggleAutoDownloadOnShare,
                             onToggleSaveToGallery = viewModel::toggleSaveToGallery,
-                            onToggleConvertGifsToGif = viewModel::toggleConvertGifsToGif,
                             onInstagramSignIn = {
                                 igLoginLauncher.launch(Intent(context, InstagramLoginActivity::class.java))
                             },
@@ -363,6 +361,7 @@ class MainActivity : ComponentActivity() {
                                                 onSubmitUrl = { url -> viewModel.submitUrl(url, autoDownload = true) },
                                                 onToggleSelectItem = viewModel::toggleSelectedItem,
                                                 onDownloadSelected = viewModel::downloadSelected,
+                                                onConfirmGifChoice = viewModel::confirmGifChoice,
                                                 onCancelJob = viewModel::cancelActiveJob,
                                                 onResetJob = viewModel::clearJob,
                                                 onInstagramSignIn = {

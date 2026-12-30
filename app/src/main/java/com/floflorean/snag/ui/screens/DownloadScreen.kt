@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.floflorean.snag.data.DownloadHistoryItem
 import com.floflorean.snag.data.DownloadJobState
+import com.floflorean.snag.data.ExtractedPost
 import com.floflorean.snag.data.MediaType
 import com.floflorean.snag.data.Platform
 import com.floflorean.snag.data.RemoteMediaItem
@@ -76,6 +77,7 @@ fun DownloadScreen(
     onSubmitUrl: (String) -> Unit,
     onToggleSelectItem: (String) -> Unit,
     onDownloadSelected: () -> Unit,
+    onConfirmGifChoice: (Boolean) -> Unit,
     onCancelJob: () -> Unit,
     onResetJob: () -> Unit,
     onInstagramSignIn: () -> Unit,
@@ -264,6 +266,14 @@ fun DownloadScreen(
                                     selectedIds = job.selectedIds,
                                     onToggleItem = onToggleSelectItem,
                                     onDownloadSelected = onDownloadSelected
+                                )
+                            }
+                            is DownloadJobState.ConfirmGif -> {
+                                ConfirmGifCardContent(
+                                    post = job.post,
+                                    selectedIds = job.selectedIds,
+                                    onSaveAsMp4 = { onConfirmGifChoice(false) },
+                                    onConvertToGif = { onConfirmGifChoice(true) }
                                 )
                             }
                             is DownloadJobState.Downloading -> DownloadingCardContent(
@@ -678,6 +688,14 @@ fun CompletedCardContent(
             }
         }
 
+        if (errors.isNotEmpty()) {
+            Text(
+                text = errors.first(),
+                color = colors.amber,
+                style = SnagType.Caption
+            )
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -752,6 +770,101 @@ fun CompletedCardContent(
                     color = colors.textSecondary,
                     style = SnagType.Caption.copy(fontWeight = FontWeight.Medium)
                 )
+            }
+        }
+    }
+}
+
+@Composable
+fun ConfirmGifCardContent(
+    post: ExtractedPost,
+    selectedIds: Set<String>,
+    onSaveAsMp4: () -> Unit,
+    onConvertToGif: () -> Unit
+) {
+    val colors = SnagTheme.colors
+    val haptics = rememberAppHaptics()
+    val videoItems = post.items.filter {
+        it.id in selectedIds && (it.type == MediaType.VIDEO || it.type == MediaType.GIF)
+    }
+    val durationMs = videoItems.firstOrNull()?.durationMs
+    val subtitle = buildString {
+        if (durationMs != null && durationMs > 0L) {
+            append(UrlParser.formatDuration(durationMs))
+            append(" · ")
+        }
+        append("Convert to looping .gif or save as MP4")
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = "Is this a GIF?",
+                color = colors.textPrimary,
+                style = SnagType.SectionTitle
+            )
+            Text(
+                text = subtitle,
+                color = colors.textSecondary,
+                style = SnagType.Caption
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            val mp4Interaction = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp)
+                    .tactileScale(mp4Interaction, 0.96f)
+                    .clip(CircleShape)
+                    .background(colors.surfaceHigh)
+                    .clickable(interactionSource = mp4Interaction, indication = null) {
+                        haptics.tick()
+                        onSaveAsMp4()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "No, MP4",
+                    color = colors.textPrimary,
+                    style = SnagType.RowTitle.copy(fontWeight = FontWeight.SemiBold)
+                )
+            }
+
+            val gifInteraction = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp)
+                    .tactileScale(gifInteraction, 0.96f)
+                    .clip(CircleShape)
+                    .background(colors.accentSolid)
+                    .clickable(interactionSource = gifInteraction, indication = null) {
+                        haptics.confirm()
+                        onConvertToGif()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.GifBox,
+                        contentDescription = null,
+                        tint = colors.onAccentSolid,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Yes, GIF",
+                        color = colors.onAccentSolid,
+                        style = SnagType.RowTitle.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                }
             }
         }
     }

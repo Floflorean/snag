@@ -35,8 +35,9 @@ Downloading a video, GIF, carousel, or Reel from X (Twitter) or Instagram on And
 
 ## Features
 
-- **Quick Share Sheet overlay**: Share any X or Instagram link from the app or browser to **Download with Snag**. A translucent bottom sheet slides over your current app, resolves the post, saves straight to your gallery, and gives you 1-tap **Open** and **Share**.
-- **Multi-tier X (Twitter) extraction**: No login required. Resolves highest-bitrate `.mp4` videos, animated GIFs (auto-converted on-device from MP4 to real looping `.gif`!), `name=orig` multi-photo posts, quote-tweet media, and `t.co` links using FxTwitter → VxTwitter → Syndication API fallback.
+- **Quick Share Sheet overlay**: Share any X or Instagram link from the app or browser to **Download with Snag**. A translucent bottom sheet slides over your current app, asks **"Is this a GIF?"** (`No, MP4` / `Yes, GIF`) for video clips, saves straight to your gallery, and gives you 1-tap **Open** and **Share**.
+- **Built-in FFmpeg GIF export**: Tap **Yes, GIF** to convert any X or Instagram clip to a crisp, looping `.gif` (`image/gif`) using 2-pass `palettegen` / `paletteuse` powered by `ffmpeg-kit-full-gpl` (same engine as Shift).
+- **Multi-tier X (Twitter) extraction**: No login required. Resolves highest-bitrate `.mp4` videos, animated GIFs, `name=orig` multi-photo posts, quote-tweet media, and `t.co` links using FxTwitter → VxTwitter → Syndication API fallback.
 - **Multi-tier Instagram extraction**: Fetches public posts, Reels, and carousels via GraphQL persisted queries, `/embed/captioned/`, and direct page metadata. Includes an optional in-app **Instagram Sign In** WebView for Stories and login-walled posts (cookies stay strictly on your device).
 - **Scoped Gallery storage**: Saves photos to `Pictures/Snag` and videos/GIFs to `Movies/Snag` (or `Downloads/Snag` if you turn off Gallery albums) with zero broad storage permissions on Android 10+.
 - **History & quick sharing**: Local download log with `All / X / Instagram` filters, 1-tap open/share, and undoable removal.
@@ -74,4 +75,4 @@ The optimized R8 `arm64-v8a` APK will be written to `app/build/outputs/apk/relea
 
 ## License
 
-Licensed under the [GNU General Public License v3.0](LICENSE).
+Licensed under the [GNU General Public License v3.0](LICENSE) (includes FFmpeg GPL encoders via `dev.ffmpegkit-maintained:ffmpeg-kit-full-gpl`).
